@@ -78,6 +78,33 @@ _rx_version = re.compile(r"^v\d+\.\d+$")
 _rx_tcp_schemes = re.compile(r"^(tcp|http)://")
 
 
+def _win_named_pipe_exists(pipe_path: str) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    WaitNamedPipeW = k32.WaitNamedPipeW
+    WaitNamedPipeW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD)
+    WaitNamedPipeW.restype = wintypes.BOOL
+
+    if WaitNamedPipeW(pipe_path, 0):
+        return True
+
+    err = ctypes.get_last_error()
+    # 2: ERROR_FILE_NOT_FOUND
+    # 3: ERROR_PATH_NOT_FOUND
+    if err in (2, 3):
+        return False
+
+    # 121: ERROR_SEM_TIMEOUT
+    # 231: ERROR_PIPE_BUSY
+    # 5: ERROR_ACCESS_DENIED
+    if err in (121, 231, 5):
+        return True
+
+    return False
+
+
 class Docker:
     def __init__(
         self,
@@ -93,7 +120,7 @@ class Docker:
         if docker_host is None:
             if sys.platform == "win32":
                 try:
-                    if Path("\\\\.\\pipe\\docker_engine").exists():
+                    if _win_named_pipe_exists("\\\\.\\pipe\\docker_engine"):
                         docker_host = "npipe:////./pipe/docker_engine"
                 except OSError as ex:
                     if ex.winerror == 231:  # type: ignore
